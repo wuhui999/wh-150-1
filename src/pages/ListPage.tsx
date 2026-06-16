@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { List, Printer, FileText, Layers, TrendingUp, GitCompare, CheckCircle } from 'lucide-react';
+import { List, Printer, FileText, Layers, TrendingUp, GitCompare, CheckCircle, Scissors } from 'lucide-react';
 import { useLanternStore } from '@/store/useLanternStore';
 import { LANTERN_TYPES, MATERIAL_TYPES } from '@/constants';
 import { formatLength, formatDate } from '@/utils/format';
+import { optimizeCutting, OptimizationResult, BarPlan } from '@/utils/cuttingOptimizer';
 
 interface TableProps {
   title: string;
@@ -111,12 +112,109 @@ function CutListTable({ title, result, config, tag, tagCls = 'badge-gold' }: Tab
   );
 }
 
+function OptimizationPlan({
+  plan,
+  label,
+  tagCls = 'badge-red',
+}: {
+  plan: OptimizationResult;
+  label: string;
+  tagCls?: string;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <h4 className="font-bold font-serif flex items-center gap-2">
+          <Scissors size={16} className="text-lantern-gold" /> {label}
+        </h4>
+        <span className={`badge ${tagCls}`}>{plan.barLength}cm 定尺</span>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="stat-card !p-4">
+          <div className="stat-label !text-[12px]">需购料根数</div>
+          <div className="stat-value !text-xl text-lantern-red">{plan.totalBars}<span className="stat-unit">根</span></div>
+        </div>
+        <div className="stat-card !p-4">
+          <div className="stat-label !text-[12px]">总用料</div>
+          <div className="stat-value !text-xl">{plan.totalUsed}<span className="stat-unit">cm</span></div>
+        </div>
+        <div className="stat-card !p-4">
+          <div className="stat-label !text-[12px]">总余料</div>
+          <div className="stat-value !text-xl">{plan.totalWaste}<span className="stat-unit">cm</span></div>
+        </div>
+        <div className="stat-card !p-4">
+          <div className="stat-label !text-[12px]">综合利用率</div>
+          <div className="stat-value !text-xl text-lantern-green">{plan.overallUtilization}<span className="stat-unit">%</span></div>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-lantern-gold/20">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th style={{ width: 60 }}>料号</th>
+              <th>切割方案</th>
+              <th className="num" style={{ width: 90 }}>已用 (cm)</th>
+              <th className="num" style={{ width: 90 }}>余料 (cm)</th>
+              <th className="num" style={{ width: 80 }}>利用率</th>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.bars.map((bar: BarPlan) => (
+              <tr key={bar.index}>
+                <td className="text-lantern-brown/50 font-medium">#{bar.index}</td>
+                <td>
+                  <div className="flex flex-wrap gap-1">
+                    {bar.cuts.map((c, j) => (
+                      <span key={j} className="badge badge-gold !text-[11px] !py-0.5">
+                        {c.length.toFixed(1)}
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                <td className="num tabular-nums font-semibold">{bar.usedLength.toFixed(1)}</td>
+                <td className="num tabular-nums text-lantern-brown/65">{bar.wasteLength.toFixed(1)}</td>
+                <td className="num tabular-nums">
+                  <span className={bar.utilization >= 80 ? 'text-lantern-green font-bold' : bar.utilization >= 50 ? 'text-lantern-brown' : 'text-lantern-red'}>
+                    {bar.utilization.toFixed(1)}%
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="formula-box text-sm">
+        每刀锯缝/损耗 {plan.kerf}cm · 定尺长度 {plan.barLength}cm · 共 {plan.totalBars} 根料
+        {plan.totalBars > 0 && ` · 平均每根余料 ${(plan.totalWaste / plan.totalBars).toFixed(1)}cm`}
+      </div>
+    </div>
+  );
+}
+
 export function ListPage() {
   const s = useLanternStore();
   const { config, result, compareMode, compareConfig, compareResult } = s;
   const typeInfo = LANTERN_TYPES[config.type];
   const matInfo = MATERIAL_TYPES[config.material];
   const [printMode, setPrintMode] = useState(false);
+  const [barLength, setBarLength] = useState(200);
+  const [kerf, setKerf] = useState(0.2);
+
+  const planA = useMemo(
+    () => optimizeCutting(result.grouped, barLength, kerf),
+    [result.grouped, barLength, kerf]
+  );
+
+  const planB = useMemo(
+    () =>
+      compareMode === 'compare' && compareResult
+        ? optimizeCutting(compareResult.grouped, barLength, kerf)
+        : null,
+    [compareMode, compareResult, barLength, kerf]
+  );
 
   const doPrint = () => {
     setPrintMode(true);
@@ -246,6 +344,91 @@ export function ListPage() {
               </p>
             </div>
           </div>
+        </section>
+
+        <section className="lantern-card p-6 md:p-8 no-print">
+          <h3 className="text-lg font-bold font-serif mb-4 flex items-center gap-2">
+            <Scissors size={18} className="text-lantern-red" /> 下料优化
+          </h3>
+          <p className="text-sm text-lantern-brown/60 mb-5">
+            基于先切最长（First Fit Decreasing）算法，自动规划最优切割方案，减少材料浪费
+          </p>
+
+          <div className="flex flex-wrap gap-4 mb-6">
+            <div className="input-wrap !gap-2">
+              <label className="input-label">定尺长度 (cm)</label>
+              <input
+                type="number"
+                className="input-field !w-32"
+                value={barLength}
+                min={1}
+                step={1}
+                onChange={(e) => setBarLength(Number(e.target.value) || 200)}
+              />
+            </div>
+            <div className="input-wrap !gap-2">
+              <label className="input-label">每刀锯缝/损耗 (cm)</label>
+              <input
+                type="number"
+                className="input-field !w-32"
+                value={kerf}
+                min={0}
+                step={0.1}
+                onChange={(e) => setKerf(Number(e.target.value) || 0)}
+              />
+            </div>
+          </div>
+
+          {planA.totalBars > 0 ? (
+            <div className="space-y-8">
+              <OptimizationPlan plan={planA} label="方案 A 切割方案" tagCls="badge-red" />
+
+              {compareMode === 'compare' && planB && planB.totalBars > 0 && (
+                <div className="pt-4 border-t border-lantern-gold/20">
+                  <OptimizationPlan plan={planB} label="方案 B 切割方案" tagCls="badge-blue" />
+                </div>
+              )}
+
+              {compareMode === 'compare' && planB && planB.totalBars > 0 && (
+                <div className="pt-4 border-t border-lantern-gold/20">
+                  <h4 className="font-bold font-serif mb-3 flex items-center gap-2">
+                    <GitCompare size={16} className="text-lantern-gold" /> 两方案对比
+                  </h4>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="stat-card !p-4">
+                      <div className="stat-label !text-[12px]">方案 A · 需购</div>
+                      <div className="stat-value !text-xl text-lantern-red">
+                        {planA.totalBars}<span className="stat-unit">根</span>
+                      </div>
+                      <div className="text-xs text-lantern-brown/55 mt-1">
+                        利用率 {planA.overallUtilization}% · 余料 {planA.totalWaste}cm
+                      </div>
+                    </div>
+                    <div className="stat-card !p-4">
+                      <div className="stat-label !text-[12px]">方案 B · 需购</div>
+                      <div className="stat-value !text-xl" style={{ color: '#1976D2' }}>
+                        {planB.totalBars}<span className="stat-unit">根</span>
+                      </div>
+                      <div className="text-xs text-lantern-brown/55 mt-1">
+                        利用率 {planB.overallUtilization}% · 余料 {planB.totalWaste}cm
+                      </div>
+                    </div>
+                  </div>
+                  {planA.totalBars !== planB.totalBars && (
+                    <div className="formula-box mt-3 text-sm">
+                      方案 {planA.totalBars < planB.totalBars ? 'A' : 'B'} 少用{' '}
+                      {Math.abs(planA.totalBars - planB.totalBars)} 根料，
+                      节省 {Math.abs(planA.totalWaste - planB.totalWaste).toFixed(1)}cm 余料
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-center py-8 text-lantern-brown/50">
+              当前规格数据为空，无法生成切割方案
+            </div>
+          )}
         </section>
       </div>
     </div>
