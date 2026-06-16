@@ -12,16 +12,18 @@ import {
   CheckCircle2,
   Copy,
   RefreshCw,
+  GitCompare,
 } from 'lucide-react';
 import { useLanternStore } from '@/store/useLanternStore';
 import { LANTERN_TYPES, MATERIAL_TYPES, STORAGE_KEY } from '@/constants';
-import { exportSkeletonCSV, exportJSON, downloadFile, buildExportData } from '@/utils/export';
+import { exportSkeletonCSV, exportJSON, downloadFile, buildExportData, exportCompareSkeletonCSV } from '@/utils/export';
 import { formatDate, generateName, uid } from '@/utils/format';
 import { LanternConfig } from '@/types';
 
 export function ExportPage() {
   const s = useLanternStore();
-  const { config, result, savedConfigs, saveConfig, loadConfig, deleteConfig } = s;
+  const { config, result, compareConfig, compareResult, compareMode, savedConfigs, saveConfig, loadConfig, deleteConfig } = s;
+  const isCompare = compareMode === 'compare' && !!compareConfig && !!compareResult;
   const [saveName, setSaveName] = useState(config.name || generateName());
   const [toast, setToast] = useState<string | null>(null);
 
@@ -31,24 +33,44 @@ export function ExportPage() {
   };
 
   const doExportCSV = () => {
-    const csv = exportSkeletonCSV(config, result);
-    const fname = `灯笼骨架_${LANTERN_TYPES[config.type].name}_${config.dimensions.topDiameter}x${config.dimensions.bottomDiameter}x${config.dimensions.height}.csv`;
-    downloadFile(csv, fname, 'text/csv;charset=utf-8-sig');
-    showToast('CSV 导出成功');
+    if (isCompare) {
+      const csv = exportCompareSkeletonCSV(config, result, compareConfig!, compareResult!);
+      const dA = config.dimensions;
+      const dB = compareConfig!.dimensions;
+      const fname = `灯笼骨架_对比_${LANTERN_TYPES[config.type].name}_${dA.topDiameter}x${dA.bottomDiameter}x${dA.height}_vs_${dB.topDiameter}x${dB.bottomDiameter}x${dB.height}.csv`;
+      downloadFile(csv, fname, 'text/csv;charset=utf-8-sig');
+      showToast('对比 CSV 导出成功（含方案A/方案B/对比分析）');
+    } else {
+      const csv = exportSkeletonCSV(config, result);
+      const fname = `灯笼骨架_${LANTERN_TYPES[config.type].name}_${config.dimensions.topDiameter}x${config.dimensions.bottomDiameter}x${config.dimensions.height}.csv`;
+      downloadFile(csv, fname, 'text/csv;charset=utf-8-sig');
+      showToast('CSV 导出成功');
+    }
   };
 
   const doExportJSON = () => {
-    const json = exportJSON(config, result);
-    const fname = `灯笼骨架_${LANTERN_TYPES[config.type].name}_${Date.now()}.json`;
-    downloadFile(json, fname, 'application/json');
-    showToast('JSON 导出成功');
+    if (isCompare) {
+      const json = exportJSON(config, result, true, compareConfig, compareResult);
+      const dA = config.dimensions;
+      const dB = compareConfig!.dimensions;
+      const fname = `灯笼骨架_对比_${LANTERN_TYPES[config.type].name}_${dA.topDiameter}x${dA.bottomDiameter}x${dA.height}_vs_${dB.topDiameter}x${dB.bottomDiameter}x${dB.height}.json`;
+      downloadFile(json, fname, 'application/json');
+      showToast('对比 JSON 导出成功（含compareConfig和compareResult）');
+    } else {
+      const json = exportJSON(config, result);
+      const fname = `灯笼骨架_${LANTERN_TYPES[config.type].name}_${Date.now()}.json`;
+      downloadFile(json, fname, 'application/json');
+      showToast('JSON 导出成功');
+    }
   };
 
   const doCopyJSON = async () => {
-    const json = exportJSON(config, result);
+    const json = isCompare
+      ? exportJSON(config, result, true, compareConfig, compareResult)
+      : exportJSON(config, result);
     try {
       await navigator.clipboard.writeText(json);
-      showToast('JSON 已复制到剪贴板');
+      showToast(isCompare ? '对比 JSON 已复制到剪贴板' : 'JSON 已复制到剪贴板');
     } catch {
       showToast('复制失败，请手动复制');
     }
@@ -121,9 +143,23 @@ export function ExportPage() {
               <Download size={20} className="text-lantern-gold" /> 导出裁条数据
             </h2>
             <p className="text-sm text-lantern-brown/60 mt-1.5">
-              当前方案：{typeInfo.name}笼 · {matInfo.name} · ∅{config.dimensions.topDiameter}/
-              {config.dimensions.bottomDiameter}×{config.dimensions.height}cm · 共 {result.grouped.length} 种规格 /{' '}
-              {result.summary.totalCount} 条
+              {isCompare ? (
+                <>
+                  对比模式 · 方案A：{typeInfo.name}笼 · {matInfo.name} · ∅{config.dimensions.topDiameter}/
+                  {config.dimensions.bottomDiameter}×{config.dimensions.height}cm · 共 {result.grouped.length} 种规格 /{' '}
+                  {result.summary.totalCount} 条
+                  <br />
+                  方案B：{LANTERN_TYPES[compareConfig!.type].name}笼 · {MATERIAL_TYPES[compareConfig!.material].name} · ∅{compareConfig!.dimensions.topDiameter}/
+                  {compareConfig!.dimensions.bottomDiameter}×{compareConfig!.dimensions.height}cm · 共 {compareResult!.grouped.length} 种规格 /{' '}
+                  {compareResult!.summary.totalCount} 条
+                </>
+              ) : (
+                <>
+                  当前方案：{typeInfo.name}笼 · {matInfo.name} · ∅{config.dimensions.topDiameter}/
+                  {config.dimensions.bottomDiameter}×{config.dimensions.height}cm · 共 {result.grouped.length} 种规格 /{' '}
+                  {result.summary.totalCount} 条
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -139,13 +175,15 @@ export function ExportPage() {
               </div>
               <div className="flex-1 min-w-0">
                 <h3 className="text-lg font-bold font-serif mb-1 text-lantern-brown group-hover:text-lantern-red transition-colors">
-                  导出 CSV
+                  {isCompare ? '导出对比 CSV' : '导出 CSV'}
                 </h3>
                 <p className="text-sm text-lantern-brown/60 leading-relaxed">
-                  Excel 可直接打开，包含明细表、分组表、汇总统计、糊纸尺寸
+                  {isCompare
+                    ? '含方案A明细、方案B明细、对比分析三个区段，Excel 可直接打开'
+                    : 'Excel 可直接打开，包含明细表、分组表、汇总统计、糊纸尺寸'}
                 </p>
                 <p className="mt-2 text-xs text-lantern-brown/45 flex items-center gap-1">
-                  <AlertCircle size={12} /> 推荐格式，便于打印和审阅
+                  <AlertCircle size={12} /> {isCompare ? '双方案一文件，匠人一次带走两套裁条表' : '推荐格式，便于打印和审阅'}
                 </p>
               </div>
             </div>
@@ -161,10 +199,12 @@ export function ExportPage() {
               </div>
               <div className="flex-1 min-w-0">
                 <h3 className="text-lg font-bold font-serif mb-1 text-lantern-brown group-hover:text-amber-700 transition-colors">
-                  导出 JSON
+                  {isCompare ? '导出对比 JSON' : '导出 JSON'}
                 </h3>
                 <p className="text-sm text-lantern-brown/60 leading-relaxed">
-                  结构化数据，含完整配置、计算结果，便于程序处理或二次导入
+                  {isCompare
+                    ? '含 compareConfig、compareResult，便于程序处理或二次导入'
+                    : '结构化数据，含完整配置、计算结果，便于程序处理或二次导入'}
                 </p>
                 <div className="mt-2 flex gap-2">
                   <span
