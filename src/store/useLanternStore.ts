@@ -197,6 +197,11 @@ export const useLanternStore = create<LanternState>()(
         compareMode: state.compareMode,
         compareConfig: state.compareConfig,
       }),
+      onRehydrateStorage: () => (state) => {
+        if (state) {
+          state.recalculate();
+        }
+      },
     }
   )
 );
